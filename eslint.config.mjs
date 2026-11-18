@@ -49,5 +49,17 @@ export default [
   },
   {
     ignores: ['dist/', 'node_modules/', '*.js']
-  }
+  },
+  {
+    files: ['src/**/*.ts', 'test/**/*.ts', 'scripts/**/*.ts'],
+    rules: {
+      complexity: ['warn', { max: 20 }],
+      'max-depth': ['warn', { max: 4 }],
+      'max-params': ['warn', { max: 5 }],
+      'max-lines-per-function': ['warn', { max: 200, skipBlankLines: true, skipComments: true }],
+      'no-console': 'warn',
+      'no-return-await': 'warn',
+      '@typescript-eslint/no-non-null-assertion': 'warn',
+    },
+  },
 ];
