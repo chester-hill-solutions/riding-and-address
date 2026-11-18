@@ -12,7 +12,7 @@
     "@chester-hill-solutions/http": "file:./vendor/@chester-hill-solutions/http"
   },
   "devDependencies": {
-    "@chester-hill-solutions/ratchet-strap": "^0.7.0",
+    "@chester-hill-solutions/ratchet-strap": "^0.7.2",
     "@cloudflare/workers-types": "^5.20260716.1",
     "@eslint/js": "^10.0.1",
     "@scalar/api-reference": "^1.62.8",
@@ -36,8 +36,8 @@
     "deploy:staging": "bun run --cwd portal deploy:staging",
     "build": "bun run typecheck && bun install --cwd portal --frozen-lockfile && bun run --cwd portal build && bun scripts/write-deploy-redirect.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.dom.json",
-    "lint": "eslint src/**/*.ts test/**/*.ts scripts/**/*.ts",
-    "lint:fix": "eslint src/**/*.ts test/**/*.ts scripts/**/*.ts --fix",
+    "lint": "eslint \"src/**/*.ts\" \"test/**/*.ts\" \"scripts/**/*.ts\"",
+    "lint:fix": "eslint \"src/**/*.ts\" \"test/**/*.ts\" \"scripts/**/*.ts\" --fix",
     "validate": "bun run lint && bun run check:lint-ratchet && bun run typecheck && bun run check:billing-invariants && bun run test",
     "check:billing-invariants": "bun scripts/check-billing-invariants.mjs",
     "test": "vitest run",
@@ -60,7 +60,7 @@
     "build:oda:suggest": "tsx scripts/build-oda-suggest.ts",
     "keys": "tsx scripts/manage-keys.ts",
     "prepare": "husky",
-    "check:lint-ratchet": "eslint src/**/*.ts test/**/*.ts scripts/**/*.ts --format json --output-file eslint-report.json --no-cache && ratchet-strap check --report eslint-report.json"
+    "check:lint-ratchet": "eslint \"src/**/*.ts\" \"test/**/*.ts\" \"scripts/**/*.ts\" --format json --output-file eslint-report.json --no-cache && ratchet-strap check --report eslint-report.json"
   },
   "packageManager": "bun@1.2.15",
   "keywords": [],

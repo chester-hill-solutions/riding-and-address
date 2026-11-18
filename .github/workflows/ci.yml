@@ -40,6 +40,9 @@ jobs:
       - name: Run lint
         run: bun run lint
 
+      - name: Check lint ratchet
+        run: bun run check:lint-ratchet
+
       - name: Run typecheck
         run: bun run typecheck
 
