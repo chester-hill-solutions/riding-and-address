@@ -65,6 +65,7 @@
     "import:nar:plan": "tsx scripts/plan-nar-fsa.ts",
     "import:nar:next": "tsx scripts/import-nar.ts --next --remote",
     "build:oda:suggest": "tsx scripts/build-oda-suggest.ts",
+    "build:address-index": "tsx scripts/build-address-index.ts",
     "keys": "tsx scripts/manage-keys.ts",
     "prepare": "husky",
     "check:coverage:all": "node scripts/check-coverage-ratchet.mjs",
