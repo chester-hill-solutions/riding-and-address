@@ -65,6 +65,7 @@
     "import:nar:plan": "tsx scripts/plan-nar-fsa.ts",
     "import:nar:next": "tsx scripts/import-nar.ts --next --remote",
     "build:oda:suggest": "tsx scripts/build-oda-suggest.ts",
+    "build:address-index": "tsx scripts/build-address-index.ts",
     "keys": "tsx scripts/manage-keys.ts",
     "prepare": "husky",
     "check:coverage:all": "node scripts/check-coverage-ratchet.mjs",
@@ -76,7 +77,7 @@
   "author": "",
   "license": "ISC",
   "overrides": {
-    "cross-spawn": "7.1.0",
+    "cross-spawn": "7.1.1",
     "ws": "8.23.0",
     "sharp": "^0.35.5",
     "nanoid": "^6.0.2",

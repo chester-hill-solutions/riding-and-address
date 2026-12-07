@@ -25,32 +25,12 @@ import {
  * the address file) load with the same code.
  */
 
-/**
- * Latitude columns in preference order.
- *
- * Blockface (`BF_REPPOINT`) first: it is what StatCan documents the ODA's own coordinates as
- * being derived from, and on this release it is both the more complete and the more
- * street-consistent of the two (measured on Address_35_part_1: 99.2% vs 93.5%).
- */
-const LATITUDE_KEYS = ['BF_REPPOINT_LATITUDE', 'BG_LATITUDE', 'REPPOINT_LATITUDE'] as const;
-const LONGITUDE_KEYS = ['BF_REPPOINT_LONGITUDE', 'BG_LONGITUDE', 'REPPOINT_LONGITUDE'] as const;
-
 function firstNonEmpty(...values: Array<string | undefined>): string {
   for (const value of values) {
     const trimmed = (value ?? '').trim();
     if (trimmed) return trimmed;
   }
   return '';
-}
-
-function firstNumber(keys: readonly string[], row: Record<string, string>): number {
-  for (const key of keys) {
-    const raw = (row[key] ?? '').trim();
-    if (!raw) continue;
-    const parsed = Number.parseFloat(raw);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return NaN;
 }
 
 /** `CIVIC_NO` is numeric and `CIVIC_NO_SUFFIX` carries the letter, e.g. 555 + A → `555A`. */
@@ -61,16 +41,40 @@ function joinCivicNumber(no: string | undefined, suffix: string | undefined): st
   return tail ? `${base}${tail}` : base;
 }
 
+export type NarCoordinateSource = 'BF' | 'BG' | 'REPPOINT';
+
 export interface NarCoordinates {
   lat: number;
   lon: number;
+  /** Which column set supplied the point. BF is the blockface rep-point, the preferred one. */
+  source: NarCoordinateSource;
 }
+
+/**
+ * Coordinate column sets in preference order, shared by the lenient reader here and the strict
+ * one in nar-delta.ts.
+ *
+ * Blockface (`BF_REPPOINT`) first: it is what StatCan documents the ODA's own coordinates as
+ * being derived from, and on this release it is both the more complete and the more
+ * street-consistent of the two (measured on Address_35_part_1: 99.2% vs 93.5%).
+ *
+ * Latitude and longitude are read as a pair: taking the latitude from one source and the
+ * longitude from another would silently blend two different points.
+ */
+export const NAR_COORDINATE_SOURCES: ReadonlyArray<{ prefix: string; source: NarCoordinateSource }> = [
+  { prefix: 'BF_REPPOINT', source: 'BF' },
+  { prefix: 'BG', source: 'BG' },
+  { prefix: 'REPPOINT', source: 'REPPOINT' },
+];
 
 /** WGS84 point for a NAR row, whatever the vintage: locations file first, then row columns. */
 export function narCoordinates(row: Record<string, string>): NarCoordinates | undefined {
-  const lat = firstNumber(LATITUDE_KEYS, row);
-  const lon = firstNumber(LONGITUDE_KEYS, row);
-  return Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : undefined;
+  for (const { prefix, source } of NAR_COORDINATE_SOURCES) {
+    const lat = Number.parseFloat((row[`${prefix}_LATITUDE`] ?? '').trim());
+    const lon = Number.parseFloat((row[`${prefix}_LONGITUDE`] ?? '').trim());
+    if (Number.isFinite(lat) && Number.isFinite(lon)) return { lat, lon, source };
+  }
+  return undefined;
 }
 
 /** The mailing municipality a NAR address row is filed under (e.g. `TORONTO`, `SCARBOROUGH`). */
@@ -85,7 +89,7 @@ export function narRowProvince(row: Record<string, string>): string | undefined 
 
 export function normalizeNarRow(
   row: Record<string, string>,
-  coords?: NarCoordinates
+  coords?: { lat: number; lon: number }
 ): NormalizedOdaRow | null {
   const point = coords ?? narCoordinates(row);
   if (!point) return null;
