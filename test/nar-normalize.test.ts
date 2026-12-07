@@ -74,10 +74,10 @@ describe('nar-normalize', () => {
   });
 
   it('accepts coordinates from a Locations join and prefers blockface over building', () => {
-    expect(narCoordinates({ BG_LATITUDE: '43.1', BG_LONGITUDE: '-79.1' })).toEqual({ lat: 43.1, lon: -79.1 });
+    expect(narCoordinates({ BG_LATITUDE: '43.1', BG_LONGITUDE: '-79.1' })).toEqual({ lat: 43.1, lon: -79.1, source: 'BG' });
     expect(
       narCoordinates({ BF_REPPOINT_LATITUDE: '43.2', BF_REPPOINT_LONGITUDE: '-79.2', BG_LATITUDE: '43.1', BG_LONGITUDE: '-79.1' })
-    ).toEqual({ lat: 43.2, lon: -79.2 });
+    ).toEqual({ lat: 43.2, lon: -79.2, source: 'BF' });
     expect(narCoordinates({})).toBeUndefined();
   });
 
