@@ -9,7 +9,7 @@
         "@chester-hill-solutions/validation": "file:./vendor/@chester-hill-solutions/validation",
         "@modelcontextprotocol/server": "2.4.0",
         "brace-expansion": "^5.0.12",
-        "jose": "^6.2.18",
+        "jose": "^6.3.0",
         "nanoid": "^6.0.2",
         "zod": "^4.6.5",
       },
@@ -753,7 +753,7 @@
 
     "isexe": ["isexe@2.0.0", "", {}, "sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw=="],
 
-    "jose": ["jose@6.2.18", "", {}, "sha512-doV4thUwgkrycJH4yLeqwTGIIZphHl+pk7CPReuMIhYhncmgzdko85MaCG4YQFTxqMFr1/oEH32tZuKKovcDEg=="],
+    "jose": ["jose@6.3.0", "", {}, "sha512-LlJZRLi7aBKfJWPFaikQ28HrxWWDU6a0j6zW0L/N+4rpZ5zdTWuf6QlBwGlsJufZuh/rajqt1Hx4JIZ6LaSqFg=="],
 
     "js-base64": ["js-base64@3.9.4", "", {}, "sha512-PtOMXpEGuP0RRiRXsjzHzl44dMHxSu2CPvAhinupR1tBa88me+1DPqsobl7eupn5UukjLkln1ZnAOAOXOrYG0Q=="],
 
