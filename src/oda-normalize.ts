@@ -143,6 +143,8 @@ export interface ParsedCivicNumber {
   raw: string;
   numeric: number | null;
   suffix: string;
+  /** Trailing fraction as written, e.g. `1/2`; empty when absent. */
+  fraction: string;
 }
 
 export interface ParsedAddressQuery {
@@ -240,7 +242,7 @@ const CIVIC_HEAD_RE = new RegExp(`^(${CIVIC_DIGITS})`);
  * A whole civic number including a trailing letter, e.g. "123A" or "123 1/2A". Kept separate from
  * CIVIC_NUMBER because the stored form reads the letter after the fraction rather than before it.
  */
-const CIVIC_FULL_RE = new RegExp(`^(${CIVIC_DIGITS}${CIVIC_FRACTION})(${CIVIC_LETTER}?)$`);
+const CIVIC_FULL_RE = new RegExp(`^(${CIVIC_DIGITS})(?:\\s+(\\d+\\/\\d+))?(${CIVIC_LETTER}?)$`);
 
 /** Split a leading civic number from the rest of a free-form address, or null when absent. */
 function splitLeadingCivicNumber(text: string): { civic: string; rest: string } | null {
@@ -260,14 +262,14 @@ export function parseCivicNumber(raw: string | undefined): ParsedCivicNumber | u
   const cleaned = raw.trim().toUpperCase();
   const match = cleaned.match(CIVIC_FULL_RE);
   if (!match) {
-    return { raw: cleaned, numeric: null, suffix: '' };
+    return { raw: cleaned, numeric: null, suffix: '', fraction: '' };
   }
-  const numericPart = match[1].replace(/\s+\d+\/\d+$/, '');
-  const numeric = parseInt(numericPart, 10);
+  const numeric = parseInt(match[1], 10);
   return {
     raw: cleaned,
     numeric: Number.isFinite(numeric) ? numeric : null,
-    suffix: match[2] || '',
+    suffix: match[3] || '',
+    fraction: match[2] || '',
   };
 }
 

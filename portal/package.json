@@ -48,7 +48,7 @@
     "@better-auth/cimd": "1.7.14"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^1.67.0",
+    "@cloudflare/vite-plugin": "^1.72.1",
     "@cloudflare/workers-types": "^5.20261031.1",
     "@react-router/dev": "^8.5.1",
     "@tailwindcss/vite": "^4",
@@ -58,12 +58,13 @@
     "drizzle-kit": "^0.31.11",
     "tailwindcss": "^4",
     "typescript": "^5.9.3",
-    "vite": "^8.3.6",
+    "vite": "^8.4.1",
     "vite-tsconfig-paths": "^6.1.1",
     "wrangler": "^4.156.0",
     "vitest": "^5.0.5"
   },
   "overrides": {
+    "ws": "8.23.0",
     "sharp": "^0.35.5",
     "source-map-js": "^1.2.2",
     "nanoid": "^3.3.18",
