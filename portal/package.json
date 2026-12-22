@@ -21,7 +21,7 @@
     "test": "vitest run",
     "check:coverage": "node ../scripts/check-coverage-ratchet.mjs --only=portal",
     "check:coverage:update": "node ../scripts/check-coverage-ratchet.mjs --only=portal --update",
-    "build:staging": "cf build --mode staging",
+    "build:staging": "react-router build --mode staging",
     "deploy:dry-run": "cf deploy --prebuilt --dry-run",
     "deploy:prebuilt": "cf deploy --prebuilt"
   },
