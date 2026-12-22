@@ -64,7 +64,7 @@ for (const context of contexts) {
   for (const name of ['better-auth', '@better-auth/core', '@better-auth/drizzle-adapter',
     '@better-auth/cimd', '@better-auth/mcp', '@better-auth/oauth-provider']) {
     const manifest = JSON.parse(readFileSync(join(packageDirectory(context, name), 'package.json'), 'utf8'));
-    assert.equal(manifest.version, '1.7.14', `${name} must retain the existing coherent auth engine`);
+    assert.equal(manifest.version, '1.7.30', `${name} must retain the existing coherent auth engine`);
   }
 }
 console.log('CHS vendored/installed payloads, native runtime closures and existing auth peers verified');
