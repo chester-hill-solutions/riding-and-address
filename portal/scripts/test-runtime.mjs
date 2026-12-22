@@ -3,45 +3,82 @@ import { createHmac } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hashOpaqueToken } from '@chester-hill-solutions/auth';
 
 // Exercise the built Worker with a temporary local database and local KV. No remote data or email.
 const origin = 'http://127.0.0.1:4179';
-const config = 'build/server/wrangler.json';
+const PORTAL_DB_ID = '27a4c465-62d3-4bfc-b311-a97f72d7ac50';
 const state = await mkdtemp(join(tmpdir(), 'cancoder-runtime-'));
-function localSql(command) {
-  const result = spawnSync(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'd1', 'execute', 'PORTAL_DB',
-    '--config', config, '--local', '--persist-to', state, '--command', command, '--json'],
-  { encoding: 'utf8', env: { ...process.env, CI: 'true', WRANGLER_SEND_METRICS: 'false' } });
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  return JSON.parse(result.stdout).flatMap(batch => batch.results ?? []);
+const devVarsPath = '.dev.vars';
+let previousDevVars = null;
+try {
+  previousDevVars = await readFile(devVarsPath, 'utf8');
+} catch {
+  // no existing local dev vars
 }
-const migration = spawnSync(process.execPath, [
-  'node_modules/wrangler/bin/wrangler.js', 'd1', 'migrations', 'apply', 'PORTAL_DB',
-  '--config', config, '--local', '--persist-to', state,
-], { encoding: 'utf8', env: { ...process.env, CI: 'true', WRANGLER_SEND_METRICS: 'false' } });
+await writeFile(devVarsPath, [
+  'AUTH_SECRET=local-runtime-test-only-0123456789abcdef',
+  'BASE_URL=' + origin,
+  'AUTH_TRUSTED_ORIGINS=' + origin,
+  'STRIPE_SECRET_KEY=sk_test_local_runtime_only',
+  'STRIPE_WEBHOOK_SECRET=whsec_local_runtime_only',
+].join('\n') + '\n');
+
+function cf(args, options = {}) {
+  return spawnSync(process.execPath, ['node_modules/cf/bin/cf', ...args], { encoding: 'utf8', ...options });
+}
+
+async function findPortalDatabase() {
+  const directory = join(state, 'v3', 'd1', 'miniflare-D1DatabaseObject');
+  const files = (await readdir(directory).catch(() => []))
+    .filter((name) => name.endsWith('.sqlite') && !name.startsWith('metadata.sqlite'));
+  for (const file of files) {
+    const path = join(directory, file);
+    const db = new DatabaseSync(path);
+    try {
+      const found = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'user'").get();
+      if (found) return path;
+    } finally {
+      db.close();
+    }
+  }
+  throw new Error('Local portal database was not found under ' + directory);
+}
+
+async function localSql(command) {
+  const db = new DatabaseSync(await findPortalDatabase());
+  try {
+    db.exec('PRAGMA busy_timeout = 10000');
+    const statement = db.prepare(command);
+    if (/^\s*(select|with|pragma)\b/i.test(command)) return statement.all().map((row) => ({ ...row }));
+    statement.run();
+    return [];
+  } finally {
+    db.close();
+  }
+}
+
+const migration = cf(['d1', 'migrations', 'apply', PORTAL_DB_ID, '--local', '--persist-to', state, '--dir', 'migrations']);
 if (migration.status !== 0) {
-  await rm(state, { recursive: true, force: true });
-  throw new Error(`Local database setup failed: ${migration.stdout} ${migration.stderr}`);
+  throw new Error('Local database setup failed: ' + migration.stdout + migration.stderr);
 }
-const child = spawn(process.execPath, [
-  'node_modules/wrangler/bin/wrangler.js', 'dev', '--config', config, '--local', '--persist-to', state, '--port', '4179',
-  '--var', 'AUTH_SECRET:local-runtime-test-only-0123456789abcdef',
-  '--var', `BASE_URL:${origin}`,
-  '--var', `AUTH_TRUSTED_ORIGINS:${origin}`,
-  '--var', 'STRIPE_SECRET_KEY:sk_test_local_runtime_only',
-  '--var', 'STRIPE_WEBHOOK_SECRET:whsec_local_runtime_only',
-], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CI: 'true', WRANGLER_SEND_METRICS: 'false' } });
+
+const child = spawn(process.execPath, ['node_modules/cf/bin/cf', 'dev', '--port', '4179', '--host', '127.0.0.1'], {
+  stdio: ['ignore', 'pipe', 'pipe'],
+  detached: process.platform !== 'win32',
+  env: { ...process.env, CI: 'true', PORTAL_PERSIST_STATE: state },
+});
 let output = '';
 for (const stream of [child.stdout, child.stderr]) {
   stream.on('data', (chunk) => { output = (output + chunk).slice(-8000); });
 }
 const exited = once(child, 'exit');
 try {
-  const deadline = Date.now() + 30000;
+  const deadline = Date.now() + 60000;
   while (true) {
     if (child.exitCode !== null) throw new Error(`Worker exited: ${output}`);
     try {
@@ -96,11 +133,7 @@ try {
   assert.equal(blockedUpload.status, 200, 'same-origin unverified upload reaches the account guard');
   assert.match(await blockedUpload.text(), /Verify your email before/);
   // Only this disposable LOCAL fixture is marked verified; no test email is sent.
-  const verified = spawnSync(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'd1', 'execute', 'PORTAL_DB',
-    '--config', config, '--local', '--persist-to', state,
-    '--command', `UPDATE user SET email_verified = 1 WHERE email = 'runtime@example.test'`,
-  ], { encoding: 'utf8', env: { ...process.env, CI: 'true', WRANGLER_SEND_METRICS: 'false' } });
-  assert.equal(verified.status, 0, verified.stderr);
+  await localSql("UPDATE user SET email_verified = 1 WHERE email = 'runtime@example.test'");
   const sheet = new FormData();
   sheet.set('sheet', new File(['latitude,longitude,name\n0,0,Test\n,,Invalid'], 'test.csv', { type: 'text/csv' }));
   const prepared = await fetch(origin + '/app/uploads', {
@@ -158,14 +191,14 @@ try {
   });
   assert.equal(ownerInvite.status, 200);
   assert.match(await ownerInvite.text(), /Invite sent to/, 'the actual owner route creates an invitation');
-  const [createdInvite] = localSql(`SELECT i.workspace_id, i.role_id, i.status FROM workspace_invitation i
+  const [createdInvite] = await localSql(`SELECT i.workspace_id, i.role_id, i.status FROM workspace_invitation i
     JOIN workspace_member m ON m.workspace_id=i.workspace_id AND m.user_id=i.invited_by_user_id
     JOIN user u ON u.id=m.user_id WHERE u.email='runtime@example.test' AND i.email='invited-runtime@example.test'`);
   assert.equal(createdInvite.role_id, 'member');
   assert.equal(createdInvite.status, 'pending');
   // Replace only this local fixture's token because email delivery is disabled.
   const inviteToken = 'chs-invitation-local-runtime-only-credential';
-  localSql(`UPDATE workspace_invitation SET token_hash='${hashOpaqueToken(inviteToken)}'
+  await localSql(`UPDATE workspace_invitation SET token_hash='${hashOpaqueToken(inviteToken)}'
     WHERE email='invited-runtime@example.test' AND status='pending'`);
   const invitedSignup = await fetch(origin + '/signup?invite=' + inviteToken, {
     method: 'POST', redirect: 'manual', headers: { Origin: origin },
@@ -173,7 +206,7 @@ try {
       name: 'Invited member', inviteToken, workspaceId: 'forged-customer' }),
   });
   assert.equal(invitedSignup.status, 302, await invitedSignup.clone().text());
-  const memberships = localSql(`SELECT m.workspace_id,m.role_id FROM workspace_member m
+  const memberships = await localSql(`SELECT m.workspace_id,m.role_id FROM workspace_member m
     JOIN user u ON u.id=m.user_id WHERE u.email='invited-runtime@example.test'`);
   assert.deepEqual(memberships, [{ workspace_id: createdInvite.workspace_id, role_id: 'member' }],
     'redemption grants only the stored Customer and member role, never the submitted workspace');
@@ -183,21 +216,21 @@ try {
     body: new URLSearchParams({ email: 'forbidden-runtime@example.test' }),
   });
   assert.match(await memberInvite.text(), /Only owners\/admins can invite/);
-  assert.equal(localSql("SELECT count(*) AS count FROM workspace_invitation WHERE email='forbidden-runtime@example.test'")[0].count, 0);
-  localSql("UPDATE workspace_member SET role_id='admin' WHERE user_id=(SELECT id FROM user WHERE email='invited-runtime@example.test')");
+  assert.equal((await localSql("SELECT count(*) AS count FROM workspace_invitation WHERE email='forbidden-runtime@example.test'"))[0].count, 0);
+  await localSql("UPDATE workspace_member SET role_id='admin' WHERE user_id=(SELECT id FROM user WHERE email='invited-runtime@example.test')");
   const adminInvite = await fetch(origin + '/app/invites', {
     method: 'POST', headers: { Origin: origin, Cookie: invitedCookie },
     body: new URLSearchParams({ email: 'admin-target-runtime@example.test' }),
   });
   assert.match(await adminInvite.text(), /Invite sent to/, 'existing admins may still invite members');
-  assert.deepEqual(localSql("SELECT workspace_id,role_id FROM workspace_invitation WHERE email='admin-target-runtime@example.test'"),
+  assert.deepEqual(await localSql("SELECT workspace_id,role_id FROM workspace_invitation WHERE email='admin-target-runtime@example.test'"),
     [{ workspace_id: createdInvite.workspace_id, role_id: 'member' }]);
   const forgedWrite = await fetch(origin + '/api/auth/update-user', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://attacker.example', Cookie: cookie },
     body: JSON.stringify({ name: 'Forged account change' }),
   });
   assert.equal(forgedWrite.status, 403, 'the actual auth endpoint refuses an untrusted cookie-bearing write');
-  assert.equal(localSql("SELECT name FROM user WHERE email='runtime@example.test'")[0].name, 'Runtime Test');
+  assert.equal((await localSql("SELECT name FROM user WHERE email='runtime@example.test'"))[0].name, 'Runtime Test');
   const replay = await fetch(origin + '/signup?invite=' + inviteToken, {
     method: 'POST', headers: { Origin: origin },
     body: new URLSearchParams({ email: 'invited-runtime@example.test', password: 'LocalRuntimeTest123!', name: 'Replay', inviteToken }),
@@ -209,7 +242,7 @@ try {
       name: 'Forged token', inviteToken: 'not-a-real-invitation' }),
   });
   assert.match(await forgedToken.text(), /not valid/);
-  assert.equal(localSql("SELECT count(*) AS count FROM user WHERE email='forged-runtime@example.test'")[0].count, 0);
+  assert.equal((await localSql("SELECT count(*) AS count FROM user WHERE email='forged-runtime@example.test'"))[0].count, 0);
   const login = await fetch(origin + '/login?continue=%2Fapp%2Fkeys', {
     method: 'POST', redirect: 'manual', headers: { Origin: origin },
     body: new URLSearchParams({ email: 'runtime@example.test', password: 'LocalRuntimeTest123!' }),
@@ -250,7 +283,13 @@ try {
   assert.deepEqual(await signed.json(), { ok: true });
   console.log('Portal runtime smoke passed: pages, data requests, signup, sessions, login redirects, invite validation, API ownership, Stripe webhook signatures, verified uploads, private results and cross-origin payment protection.');
 } finally {
-  child.kill('SIGTERM');
+  if (process.platform !== 'win32') {
+    try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill('SIGTERM'); }
+  } else {
+    child.kill('SIGTERM');
+  }
   await exited;
+  if (previousDevVars !== null) await writeFile(devVarsPath, previousDevVars);
+  else await unlink(devVarsPath).catch(() => {});
   await rm(state, { recursive: true, force: true });
 }

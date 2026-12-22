@@ -38,7 +38,7 @@
     "dev": "bun run --cwd portal dev",
     "deploy": "bun run --cwd portal deploy",
     "deploy:staging": "bun run --cwd portal deploy:staging",
-    "build": "bun run typecheck && bun install --cwd portal --frozen-lockfile && bun run --cwd portal build && bun scripts/write-deploy-redirect.mjs",
+    "build": "bun run typecheck && bun install --cwd portal --frozen-lockfile && bun run --cwd portal build",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.dom.json",
     "lint": "eslint \"src/**/*.ts\" \"test/**/*.ts\" \"scripts/**/*.ts\" \"portal/app/**/*.{ts,tsx}\" \"portal/test/**/*.ts\" \"portal/workers/**/*.ts\" \"portal/*.ts\" --max-warnings 0",
     "lint:fix": "eslint src/**/*.ts test/**/*.ts scripts/**/*.ts --fix --max-warnings 0",
