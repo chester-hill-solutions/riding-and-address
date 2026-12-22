@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hashOpaqueToken } from '@chester-hill-solutions/auth';
 
-// Exercise the built Worker with a temporary local database and local KV. No remote data or email.
+// Exercise the Worker with a temporary local database and local KV. No remote data or email.
 const origin = 'http://127.0.0.1:4179';
 const PORTAL_DB_ID = '27a4c465-62d3-4bfc-b311-a97f72d7ac50';
 const state = await mkdtemp(join(tmpdir(), 'cancoder-runtime-'));
@@ -153,7 +153,7 @@ try {
       method: 'POST', redirect: 'manual', headers: { Origin: origin, Cookie: cookie }, body: new URLSearchParams({ intent: 'start' }),
     });
     if (started.status !== 503 || !(await started.clone().text()).includes('Your worker restarted mid-request')) break;
-    // Wrangler may reload after the local D1 fixture update. This free-upload action is
+    // The local dev server may reload after the local D1 fixture update. This free-upload action is
     // idempotent; retry only the dev proxy's explicit abort, never an application failure.
     const ready = await fetch(origin);
     assert.equal(ready.status, 200, 'local Worker ready after its development reload');
@@ -269,7 +269,7 @@ try {
       });
       if (response.status !== 503 || !(await response.clone().text()).includes('Your worker restarted mid-request')) break;
       // These invalid-signature / unsupported-event fixtures have no side effects.
-      // Retry only Wrangler's explicit development reload, never a webhook error.
+      // Retry only the local dev server's explicit development reload, never a webhook error.
       const ready = await fetch(origin);
       assert.equal(ready.status, 200, 'local Worker ready after webhook test development reload');
     }
