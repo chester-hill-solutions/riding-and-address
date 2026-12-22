@@ -27,6 +27,7 @@ const SKIP_DIRS = new Set([
   'build',
   '.git',
   '.wrangler',
+  '.cloudflare',
   'coverage',
   '.claude',
   '.agent',

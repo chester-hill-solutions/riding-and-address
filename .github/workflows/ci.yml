@@ -118,7 +118,7 @@ jobs:
         env:
           NODE_ENV: production
           CLOUDFLARE_ACCOUNT_ID: ad5ec479b9a421faa2ed06c3d1c2b23a
-        run: bun run build && bunx wrangler deploy --dry-run --env=""
+        run: bun run build && bun run deploy:dry-run
 
       - name: Portal runtime smoke (local Worker)
         timeout-minutes: 2
@@ -136,9 +136,9 @@ jobs:
   # Here the migration and the code that needs it ship in one reviewed step, and the migration runs
   # FIRST: a deploy that cannot migrate must not put code in front of a schema it does not have.
   #
-  # The deploy itself matches what the dashboard did — `bun run build` at the root writes
-  # .wrangler/deploy/config.json pointing at the portal build output, and wrangler finds it from
-  # there. Changing this must not change that, or the deploy silently targets nothing.
+  # The deploy itself matches what the dashboard did — `bun run build` at the root builds the
+  # portal Build Output with cf, and `cf deploy --prebuilt` deploys that output. Changing this
+  # must not change that, or the deploy silently targets nothing.
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [validate, portal]
@@ -173,13 +173,14 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ad5ec479b9a421faa2ed06c3d1c2b23a
-        run: bunx wrangler d1 migrations apply PORTAL_DB --remote
+        run: bun run db:migrate:remote
 
       - name: Build
         run: bun run build
 
       - name: Deploy
+        working-directory: portal
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ad5ec479b9a421faa2ed06c3d1c2b23a
-        run: npx wrangler deploy
+        run: bun run deploy:prebuilt

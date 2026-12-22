@@ -13,8 +13,8 @@
  *   npm run keys -- revoke pk_live_... --remote
  *   npm run keys -- origins pk_live_... --origins "https://acme.com" --remote
  */
-import { execSync } from 'node:child_process';
-import { writeFileSync, unlinkSync, mkdirSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { writeFileSync, unlinkSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   generateApiKey,
@@ -26,15 +26,10 @@ import {
 } from '../src/api-keys';
 import { defaultFuseLimit, DEFAULT_FREE_MONTHLY_ALLOWANCE, type CustomerPlan, type CustomerRecord } from '../src/customer';
 
-const BINDING = 'API_KEYS';
+// Production API_KEYS KV namespace, from portal/cloudflare.config.ts. Local runs use the same id
+// against portal/.cloudflare/state via --local.
+const API_KEYS_NAMESPACE_ID = '2d0152b0958c48fab4a98b3046e0c08e';
 const DEFAULT_DAILY_LIMIT = 100_000;
-
-/** Portal wrangler config (combined Worker) so `wrangler kv` can find the API_KEYS namespace. */
-const PORTAL_CONFIG = 'portal/wrangler.jsonc';
-
-function resolveConfigArg(): string {
-  return existsSync(PORTAL_CONFIG) ? `-c ${PORTAL_CONFIG}` : '';
-}
 
 interface Options {
   command: string;
@@ -49,7 +44,6 @@ interface Options {
   fuseSoftWarn?: boolean;
   batchEnabled?: boolean;
   remote: boolean;
-  namespace: string;
   outputDir: string;
 }
 
@@ -58,7 +52,6 @@ function parseArgs(argv: string[]): Options {
     command: argv[0] || 'help',
     origins: [],
     remote: false,
-    namespace: BINDING,
     outputDir: '.keys',
   };
 
@@ -86,17 +79,17 @@ function parseArgs(argv: string[]): Options {
     } else if (arg === '--daily' && argv[i + 1]) options.daily = parseInt(argv[++i], 10);
     else if (arg === '--remote') options.remote = true;
     else if (arg === '--local') options.remote = false;
-    else if (arg === '--binding' && argv[i + 1]) options.namespace = argv[++i];
   }
 
   return options;
 }
 
-function kv(options: Options, args: string): string {
-  const scope = options.remote ? '--remote' : '--local';
-  return execSync(`npx wrangler kv ${args} --binding ${options.namespace} ${scope} ${resolveConfigArg()}`, {
-    encoding: 'utf-8',
-  });
+function kv(options: Options, args: string[]): string {
+  return execFileSync(process.execPath, [
+    'node_modules/cf/bin/cf', 'kv', 'keys', ...args,
+    '--namespace-id', API_KEYS_NAMESPACE_ID,
+    ...(options.remote ? [] : ['--local']),
+  ], { cwd: 'portal', encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
 function kvPut(options: Options, key: string, value: unknown): void {
@@ -104,7 +97,7 @@ function kvPut(options: Options, key: string, value: unknown): void {
   const file = join(options.outputDir, 'value.json');
   writeFileSync(file, JSON.stringify(value));
   try {
-    kv(options, `key put "${key}" --path=${file}`);
+    kv(options, ['put', key, '--file', file]);
   } finally {
     try {
       unlinkSync(file);
@@ -116,7 +109,7 @@ function kvPut(options: Options, key: string, value: unknown): void {
 
 function kvGet<T>(options: Options, key: string): T | null {
   try {
-    const raw = kv(options, `key get "${key}"`);
+    const raw = kv(options, ['get', key]);
     return JSON.parse(raw) as T;
   } catch {
     return null;
@@ -231,8 +224,8 @@ async function main(): Promise<void> {
     }
 
     case 'list': {
-      const raw = kv(options, 'key list --prefix "key:"');
-      const keys = JSON.parse(raw) as Array<{ name: string }>;
+      const raw = kv(options, ['list', '--prefix', 'key:']);
+      const keys = JSON.parse(raw.slice(raw.indexOf('['))) as Array<{ name: string }>;
       if (!keys.length) {
         console.log('No keys.');
         break;
