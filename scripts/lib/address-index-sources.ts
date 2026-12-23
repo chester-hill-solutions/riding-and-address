@@ -13,9 +13,18 @@ import type { CsvChunkSource } from './address-index-build';
 
 export type NarFolder = 'Addresses' | 'Locations';
 
-/** Entry names inside a NAR zip, one per line (\`unzip -Z1\`). */
+/** Entry names inside a NAR zip, one per line. */
 export function listZipEntries(zipPath: string): string[] {
-  return execFileSync('unzip', ['-Z1', zipPath], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  let text: string;
+  try {
+    // zipinfo first: the 202612 archive's central directory is readable by zipinfo but
+    // unzip -Z1 rejects it with "End-of-central-directory signature not found".
+    text = execFileSync('zipinfo', ['-1', zipPath], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    text = execFileSync('unzip', ['-Z1', zipPath], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  }
+  return text
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean);
