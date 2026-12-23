@@ -44,22 +44,44 @@ Section ids: 1 STREETS, 2 STREET_META, 3 CIVICS, 4 POINT_IDS, 5 POINTS, 6 FLAGS,
 The reader validates street sortedness, civic monotonicity, point-id ranges and overflow
 references on load, so a corrupt region fails loudly instead of answering wrongly.
 
+## Source formats
+
+The index is built from whichever NAR layout the release ships:
+
+- **202606 and earlier** - two split CSV sets joined on `LOC_GUID`: `Addresses/Address_<code>[_part_N].csv`
+  plus `Locations/Location_<code>[_part_N].csv`, which is the only place WGS84 coordinates live.
+  Pass `--locations`.
+- **202612 and later** - there is no Locations table. Each Addresses row carries
+  `BG_LATITUDE`/`BG_LONGITUDE` and `BF_REPPOINT_LATITUDE`/`BF_REPPOINT_LONGITUDE` (plus projected
+  X/Y). Omit `--locations`; the builder reads the row's own columns.
+
+Coordinate source is recorded per row in both layouts: blockface (`BF_REPPOINT`) is preferred,
+building (`BG`) is the fallback, and FLAGS bit2 says which one a row used. The two are never
+blended.
+
+Validate a new release before building:
+
+    bun run build:address-index -- --addresses "$NAR_ZIP" --province ON --coverage
+
+It streams the Addresses parts and reports their names, header columns, row count and the
+BF/BG/missing coordinate shares.
+
 ## Incremental builds
 
 The daily job does not rebuild the province. It streams the NAR once, keeps only the selected
 cities in memory, and writes each city atomically:
 
-    # 20 cities per day, resuming anything the previous run left behind
-    npm run build:address-index --       --addresses "$NAR_ZIP" --locations "$NAR_LOCATIONS"       --province ON --version 202606       --out .address-index --limit 20 --resume
+    # 20 cities per day, December 2026 format (inline coordinates)
+    bun run build:address-index -- --addresses "$NAR_ZIP" \
+      --province ON --version 202612 --out .address-index --limit 20 --resume
+
+    # June 2026 format (Locations join) is still supported
+    bun run build:address-index -- --addresses "$NAR_ZIP" --locations "$NAR_LOCATIONS" \
+      --province ON --version 202606 --out .address-index --limit 20 --resume
 
 Flags: `--cities A|ON,B|ON` (explicit keys), `--limit n` (next n not-done cities in NAR stream
 order), `--state-file` (default `<out>/state.json`), `--resume` (skip a city whose blob still
-matches the manifest hash), `--out`.
-
-Each city writes its blob (temp + rename), then the manifest, then the state file. The manifest is
-the authority on resume; the state file carries attempts, failures and the NAR vintage. A vintage
-change discards both rather than mixing releases (unreferenced blobs from the old vintage are
-left on disk and can be pruned). Re-running a completed city produces identical bytes and hash.
+matches the manifest hash), `--out`, `--coverage`.
 
 ## Measuring
 

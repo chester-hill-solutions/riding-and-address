@@ -43,9 +43,15 @@ export interface CsvChunkSource {
  * The header row is consumed, the UTF-8 BOM stripped, and every value trimmed - the same
  * contract as the existing whole-file parseCsv in scripts/lib/nar-stage.ts.
  */
+export interface CsvRecordOptions {
+  /** Called once with the header columns, for callers that validate the file shape. */
+  onHeader?: (columns: readonly string[]) => void;
+}
+
 export async function* csvRecords(
   chunks: AsyncIterable<Uint8Array>,
-  name = 'csv'
+  name = 'csv',
+  options: CsvRecordOptions = {}
 ): AsyncGenerator<Record<string, string>> {
   const decoder = new TextDecoder();
   let headers: string[] | null = null;
@@ -67,6 +73,7 @@ export async function* csvRecords(
       if (headers.some((value) => !value) || new Set(headers).size !== headers.length) {
         throw new Error(`${name}: missing or duplicate CSV header`);
       }
+      options.onHeader?.(headers);
       return null;
     }
     const header = headers;
@@ -277,7 +284,10 @@ export interface AddressIndexBuildStats {
   skippedNoProvince: number;
   skippedOtherProvince: number;
   skippedNotSelected: number;
+  /** Rows the Locations join could not resolve (join mode). */
   skippedNoLocation: number;
+  /** Rows with no inline blockface or building coordinates (inline mode). */
+  skippedNoCoordinates: number;
   skippedUnnormalizable: number;
   skippedNoStreet: number;
   skippedInvalidCoordinates: number;
@@ -291,7 +301,12 @@ export interface AddressIndexProgress {
 
 export interface AddressIndexBuildInput {
   addressSources: CsvChunkSource[];
-  locationSources: CsvChunkSource[];
+  /**
+   * Locations CSVs, as shipped up to the June 2026 release. Optional: since December 2026
+   * the Addresses file carries the coordinates inline and the archive has no Locations table.
+   * Supplying this keeps the LOC_GUID join; omitting it reads each row's own columns.
+   */
+  locationSources?: CsvChunkSource[];
   province: string;
   /** Asked once per city key; false means the city is never buffered. Default: all. */
   selectRegion?: (cityKey: string) => boolean;
@@ -327,6 +342,7 @@ function emptyStats(): AddressIndexBuildStats {
     skippedOtherProvince: 0,
     skippedNotSelected: 0,
     skippedNoLocation: 0,
+    skippedNoCoordinates: 0,
     skippedUnnormalizable: 0,
     skippedNoStreet: 0,
     skippedInvalidCoordinates: 0,
@@ -591,7 +607,7 @@ async function loadLocations(
   stats: AddressIndexBuildStats
 ): Promise<LocationTable> {
   const locations = new LocationTable();
-  for (const source of input.locationSources) {
+  for (const source of input.locationSources ?? []) {
     for await (const row of csvRecords(source.chunks, source.name)) {
       stats.locationRows++;
       const guid = (row.LOC_GUID ?? '').trim();
@@ -620,10 +636,42 @@ interface AddressContext {
   input: AddressIndexBuildInput;
   stats: AddressIndexBuildStats;
   locations: LocationTable;
+  /** True when Locations CSVs were supplied: join by LOC_GUID instead of inline columns. */
+  usesLocationJoin: boolean;
   regions: Map<string, RegionBuilder>;
   selection: Map<string, boolean>;
   samples: AddressIndexSample[];
   sampleCounts: Map<string, number>;
+}
+
+interface ResolvedAddressPoint {
+  lat: number;
+  lon: number;
+  /** The point came from the blockface rep-point, not the building point. */
+  blockface: boolean;
+}
+
+/**
+ * Coordinates for one address row.
+ *
+ * Join mode (Locations supplied, 202606 and earlier) keeps the existing behaviour exactly:
+ * the row must resolve through LOC_GUID, and the location's blockface flag is the source.
+ * Inline mode (202612+) reads the row's own columns with the same BF-over-BG preference.
+ */
+function resolveAddressPoint(context: AddressContext, row: Record<string, string>): ResolvedAddressPoint | null {
+  if (context.usesLocationJoin) {
+    const guid = (row.LOC_GUID ?? '').trim();
+    const location = guid ? context.locations.indexOf(guid) : -1;
+    if (location < 0) return null;
+    return {
+      lat: context.locations.latitude(location) / 1e5,
+      lon: context.locations.longitude(location) / 1e5,
+      blockface: context.locations.isBlockface(location),
+    };
+  }
+  const inline = narCoordinates(row);
+  if (!inline) return null;
+  return { lat: inline.lat, lon: inline.lon, blockface: inline.source === 'BF' };
 }
 
 /** Ask «selectRegion» once per city key and remember the answer for the rest of the stream. */
@@ -710,16 +758,13 @@ function addAddressRow(context: AddressContext, row: Record<string, string>): vo
     return;
   }
 
-  const guid = (row.LOC_GUID ?? '').trim();
-  const location = guid ? context.locations.indexOf(guid) : -1;
-  if (location < 0) {
-    context.stats.skippedNoLocation++;
+  const point = resolveAddressPoint(context, row);
+  if (!point) {
+    if (context.usesLocationJoin) context.stats.skippedNoLocation++;
+    else context.stats.skippedNoCoordinates++;
     return;
   }
-  const normalized = normalizeNarRow(row, {
-    lat: context.locations.latitude(location) / 1e5,
-    lon: context.locations.longitude(location) / 1e5,
-  });
+  const normalized = normalizeNarRow(row, { lat: point.lat, lon: point.lon });
   if (!normalized) {
     context.stats.skippedUnnormalizable++;
     return;
@@ -734,18 +779,20 @@ function addAddressRow(context: AddressContext, row: Record<string, string>): vo
     context.stats.skippedInvalidCoordinates++;
     return;
   }
-  storeAddress(context, normalized, lat, lon, context.locations.isBlockface(location));
+  storeAddress(context, normalized, lat, lon, point.blockface);
 }
 
 async function accumulateRegions(
   input: AddressIndexBuildInput,
   locations: LocationTable,
-  stats: AddressIndexBuildStats
+  stats: AddressIndexBuildStats,
+  usesLocationJoin: boolean
 ): Promise<{ regions: Map<string, RegionBuilder>; samples: AddressIndexSample[] }> {
   const context: AddressContext = {
     input,
     stats,
     locations,
+    usesLocationJoin,
     regions: new Map(),
     selection: new Map(),
     samples: [],
@@ -784,8 +831,117 @@ function encodeRegions(input: AddressIndexBuildInput, regions: Map<string, Regio
 
 export async function buildAddressIndex(input: AddressIndexBuildInput): Promise<AddressIndexBuildResult> {
   const stats = emptyStats();
+  const usesLocationJoin = (input.locationSources?.length ?? 0) > 0;
   const locations = await loadLocations(input, stats);
-  const { regions, samples } = await accumulateRegions(input, locations, stats);
+  const { regions, samples } = await accumulateRegions(input, locations, stats, usesLocationJoin);
   const built = encodeRegions(input, regions);
   return { province: input.province, regions: built, stats, samples };
+}
+
+// ---------------------------------------------------------------------------
+// Archive shape / coordinate coverage
+// ---------------------------------------------------------------------------
+
+/**
+ * Columns the builder needs, grouped: one member of each group is enough.
+ * Mailing fields are preferred but official/CSD fallbacks are always accepted.
+ */
+const REQUIRED_ADDRESS_COLUMN_GROUPS: ReadonlyArray<readonly string[]> = [
+  ['CIVIC_NO'],
+  ['MAIL_MUN_NAME', 'CSD_ENG_NAME'],
+  ['MAIL_STREET_NAME', 'OFFICIAL_STREET_NAME'],
+  ['MAIL_PROV_ABVN', 'PROV_CODE'],
+];
+
+export interface NarAddressCoverage {
+  province: string;
+  parts: Array<{ name: string; rows: number }>;
+  /** Header columns of the first part. */
+  columns: string[];
+  rows: number;
+  /** Rows resolved to the blockface rep-point. */
+  blockface: number;
+  /** Rows resolved to the building point because no blockface point existed. */
+  building: number;
+  /** Rows with neither coordinate pair. */
+  missing: number;
+  /** Rows carrying both pairs (blockface wins; counted for information). */
+  both: number;
+  otherProvince: number;
+  noCity: number;
+  distinctCityKeys: number;
+}
+
+function validateAddressColumns(name: string, columns: readonly string[]): void {
+  const present = new Set(columns);
+  for (const group of REQUIRED_ADDRESS_COLUMN_GROUPS) {
+    if (!group.some((column) => present.has(column))) {
+      throw new Error(`${name}: missing required column (one of ${group.join(', ')}`);
+    }
+  }
+  const hasCoordinatePair = ['BF_REPPOINT', 'BG'].some(
+    (prefix) => present.has(`${prefix}_LATITUDE`) && present.has(`${prefix}_LONGITUDE`)
+  );
+  if (!hasCoordinatePair) {
+    throw new Error(`${name}: no coordinate columns (BF_REPPOINT_* or BG_*)`);
+  }
+}
+
+/**
+ * Stream the Addresses parts and report their shape and coordinate coverage, without
+ * building anything. Validates the header of every part and the inline coordinate columns,
+ * which is what a release-format switch has to prove before a build is trusted.
+ */
+export async function inspectAddressCoverage(input: {
+  addressSources: CsvChunkSource[];
+  province: string;
+}): Promise<NarAddressCoverage> {
+  const coverage: NarAddressCoverage = {
+    province: input.province,
+    parts: [],
+    columns: [],
+    rows: 0,
+    blockface: 0,
+    building: 0,
+    missing: 0,
+    both: 0,
+    otherProvince: 0,
+    noCity: 0,
+    distinctCityKeys: 0,
+  };
+  const cityKeys = new Set<string>();
+
+  for (const source of input.addressSources) {
+    let columns: readonly string[] = [];
+    let partRows = 0;
+    for await (const row of csvRecords(source.chunks, source.name, {
+      onHeader: (header) => {
+        columns = header;
+      },
+    })) {
+      coverage.rows++;
+      partRows++;
+      const city = narRowCity(row);
+      const province = narRowProvince(row);
+      if (!city) coverage.noCity++;
+      if (province !== input.province) {
+        coverage.otherProvince++;
+        continue;
+      }
+      if (city) cityKeys.add(buildCityKey(city, province));
+      const blockface =
+        Boolean((row.BF_REPPOINT_LATITUDE ?? '').trim()) && Boolean((row.BF_REPPOINT_LONGITUDE ?? '').trim());
+      const building = Boolean((row.BG_LATITUDE ?? '').trim()) && Boolean((row.BG_LONGITUDE ?? '').trim());
+      if (blockface) coverage.blockface++;
+      else if (building) coverage.building++;
+      else coverage.missing++;
+      if (blockface && building) coverage.both++;
+    }
+    validateAddressColumns(source.name, columns);
+    if (coverage.columns.length === 0) coverage.columns = [...columns];
+    coverage.parts.push({ name: source.name, rows: partRows });
+  }
+
+  coverage.distinctCityKeys = cityKeys.size;
+  return coverage;
 }
