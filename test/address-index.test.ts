@@ -12,6 +12,7 @@ import {
   buildAddressIndex,
   csvRecords,
   encodeCivicDeltas,
+  inspectAddressCoverage,
   type AddressIndexBuildResult,
   type CsvChunkSource,
 } from '../scripts/lib/address-index-build';
@@ -311,5 +312,88 @@ describe('incremental artifact set', () => {
     expect(changed.manifest.narVintage).toBe('202512');
     expect(changed.manifest.regions.map((region) => region.cityKey)).toEqual([GUELPH]);
     expect(changed.state.regions[GUELPH].attempts).toBe(1);
+  });
+});
+
+const INLINE_FIXTURE = `${FIXTURE_DIR}/addresses-inline.csv`;
+
+/** The December 2026 layout: coordinates inline in the Addresses rows, no Locations table. */
+function inlineSources() {
+  return {
+    addressSources: [
+      textSource('addresses-inline.csv', readFileSync(INLINE_FIXTURE, 'utf8'), 17),
+    ],
+  };
+}
+
+describe('inline coordinates (202612 format)', () => {
+  it('builds without a Locations table and prefers the blockface point', async () => {
+    const result = await buildAddressIndex({ ...inlineSources(), province: 'ON' });
+    expect(result.regions.map((region) => region.cityKey)).toEqual([GUELPH, KENORA]);
+    const guelph = AddressIndexReader.parse(regionOf(result, GUELPH).bytes);
+    expect(guelph.exact('MAIN|ST', '10')).toEqual([
+      { lat: 43.2, lon: -80.2, hasUnit: true, hasPostal: true, coordSource: 'BF' },
+    ]);
+    expect(guelph.exact('MAIN|ST', '100')[0]).toMatchObject({ lat: 43.13, lon: -80.13, coordSource: 'BF' });
+  });
+
+  it('falls back to the building point when no blockface point exists', async () => {
+    const result = await buildAddressIndex({ ...inlineSources(), province: 'ON' });
+    const guelph = AddressIndexReader.parse(regionOf(result, GUELPH).bytes);
+    expect(guelph.exact('MAIN|ST', '12')).toEqual([
+      { lat: 43.11, lon: -80.11, hasUnit: false, hasPostal: false, coordSource: 'BG' },
+    ]);
+  });
+
+  it('skips rows with no inline coordinates', async () => {
+    const result = await buildAddressIndex({ ...inlineSources(), province: 'ON' });
+    expect(result.stats.skippedNoCoordinates).toBe(1);
+    expect(result.stats.skippedNoLocation).toBe(0);
+    expect(AddressIndexReader.parse(regionOf(result, GUELPH).bytes).exact('ALPHA|AVE', '5')).toEqual([]);
+  });
+
+  it('keeps the Locations join when locations are supplied', async () => {
+    // addr-i4 has no inline point, but its LOC_GUID exists in the June Locations fixture.
+    const result = await buildAddressIndex({
+      ...inlineSources(),
+      locationSources: fixtureSources().locationSources,
+      province: 'ON',
+    });
+    expect(result.stats.skippedNoCoordinates).toBe(0);
+    const guelph = AddressIndexReader.parse(regionOf(result, GUELPH).bytes);
+    expect(guelph.exact('ALPHA|AVE', '5')[0]).toMatchObject({ lat: 43.14, lon: -80.14, coordSource: 'BF' });
+  });
+});
+
+describe('address coverage inspection', () => {
+  it('reports parts, columns and coordinate shares', async () => {
+    const report = await inspectAddressCoverage({
+      addressSources: inlineSources().addressSources,
+      province: 'ON',
+    });
+    expect(report.parts).toEqual([{ name: 'addresses-inline.csv', rows: 6 }]);
+    expect(report.rows).toBe(6);
+    expect(report.blockface).toBe(3);
+    expect(report.building).toBe(2);
+    expect(report.missing).toBe(1);
+    expect(report.both).toBe(2);
+    expect(report.distinctCityKeys).toBe(2);
+    expect(report.columns).toContain('BF_REPPOINT_LATITUDE');
+  });
+
+  it('fails when a required column is missing', async () => {
+    const csv =
+      'LOC_GUID,MAIL_MUN_NAME,PROV_CODE,MAIL_STREET_NAME,BF_REPPOINT_LATITUDE,BF_REPPOINT_LONGITUDE\n' +
+      'loc-1,GUELPH,ON,MAIN,43.2,-80.2\n';
+    await expect(
+      inspectAddressCoverage({ addressSources: [textSource('bad.csv', csv)], province: 'ON' })
+    ).rejects.toThrow(/CIVIC_NO/);
+  });
+
+  it('fails when no coordinate columns exist', async () => {
+    const csv = 'LOC_GUID,CIVIC_NO,MAIL_MUN_NAME,PROV_CODE,MAIL_STREET_NAME\nloc-1,10,GUELPH,ON,MAIN\n';
+    await expect(
+      inspectAddressCoverage({ addressSources: [textSource('old.csv', csv)], province: 'ON' })
+    ).rejects.toThrow(/coordinate columns/);
   });
 });

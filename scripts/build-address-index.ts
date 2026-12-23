@@ -2,15 +2,20 @@
 /**
  * Build NARIDX v1 address-index region artifacts from the StatCan National Address Register.
  *
- * One pass over the province's Addresses CSVs and one over its Locations CSVs, joined on
- * LOC_GUID, packed per CanCoder city region. The artifact set is incremental: each run can
- * build a bounded batch of cities, write them atomically, and resume where it stopped.
+ * One pass over the province's Addresses CSVs (and, for older releases, one over its
+ * Locations CSVs), joined on LOC_GUID when Locations exist, packed per CanCoder city region.
+ * The artifact set is incremental: each run can build a bounded batch of cities, write them
+ * atomically, and resume where it stopped.
+ *
+ * Releases up to 202606 ship coordinates in a separate Locations table; from 202612 the
+ * Addresses rows carry BG/BF_REPPOINT coordinates inline and --locations must be omitted.
  *
  * Usage:
- *   npm run build:address-index -- --addresses <zip|dir> --locations <zip|dir> [options]
+ *   bun run build:address-index -- --addresses <zip|dir> [options]
  *
  *   --addresses <path>    NAR release zip or a directory of Addresses CSVs (required)
- *   --locations <path>    NAR release zip or a directory of Locations CSVs (required)
+ *   --locations <path>    NAR release zip or a directory of Locations CSVs (202606 and earlier;
+ *                         omit for 202612+, whose Addresses rows carry coordinates inline)
  *   --province <PR>       Two-letter province code (default ON)
  *   --version <YYYYMM>    NAR vintage recorded in the manifest/state (default 202606)
  *   --out <dir>           Artifact directory (default .address-index)
@@ -19,9 +24,14 @@
  *   --limit <n>           Build the next n cities that are not done yet, in NAR stream order
  *   --resume              Skip cities whose region blob still matches the manifest hash
  *   --sample-limit <n>    Keep n round-trip samples per city (default 0)
+ *   --coverage            Stream the Addresses parts and report shape/coordinate coverage only
  *
- * Daily 20-city batch:
- *   npm run build:address-index -- --addresses "$NAR_ZIP" --locations "$NAR_LOCATIONS" \
+ * Daily 20-city batch, December 2026 format:
+ *   bun run build:address-index -- --addresses "$NAR_ZIP" \
+ *     --province ON --version 202612 --out .address-index --limit 20 --resume
+ *
+ * June 2026 format (still supported):
+ *   bun run build:address-index -- --addresses "$NAR_ZIP" --locations "$NAR_LOCATIONS" \
  *     --province ON --version 202606 --out .address-index --limit 20 --resume
  *
  * Artifacts are generated data: they belong in the gitignored artifact directory, never in git.
@@ -29,6 +39,7 @@
 
 import { NAR_DEFAULTS } from '../src/nar-import';
 import { runAddressIndexJob } from './lib/address-index-artifacts';
+import { inspectAddressCoverage } from './lib/address-index-build';
 import { csvSources } from './lib/address-index-sources';
 
 interface Options {
@@ -42,6 +53,7 @@ interface Options {
   limit?: number;
   resume: boolean;
   sampleLimit: number;
+  coverage: boolean;
   help: boolean;
 }
 
@@ -65,6 +77,7 @@ function parseArgs(argv: string[]): Options {
     outDir: '.address-index',
     resume: false,
     sampleLimit: 0,
+    coverage: false,
     help: false,
   };
   const valueOptions: Record<string, (value: string) => void> = {
@@ -85,6 +98,10 @@ function parseArgs(argv: string[]): Options {
       options.resume = true;
       continue;
     }
+    if (arg === '--coverage') {
+      options.coverage = true;
+      continue;
+    }
     if (arg === '--help' || arg === '-h') {
       options.help = true;
       continue;
@@ -103,19 +120,26 @@ const writeErr = (text: string): void => { process.stderr.write(text.endsWith('\
 
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
-  if (options.help || !options.addresses || !options.locations) {
+  if (options.help || !options.addresses) {
     writeErr(
-      'usage: build-address-index --addresses <zip|dir> --locations <zip|dir> ' +
+      'usage: build-address-index --addresses <zip|dir> [--locations <zip|dir>] ' +
         '[--province ON] [--version 202606] [--out .address-index] [--state-file path] ' +
-        '[--cities A|ON,B|ON] [--limit n] [--resume] [--sample-limit n]'
+        '[--cities A|ON,B|ON] [--limit n] [--resume] [--sample-limit n] [--coverage]'
     );
     process.exitCode = options.help ? 0 : 1;
     return;
   }
 
+  const addressSources = csvSources(options.addresses, 'Addresses', options.province);
+  if (options.coverage) {
+    const coverage = await inspectAddressCoverage({ addressSources, province: options.province });
+    writeOut(JSON.stringify(coverage, null, 2) + '\n');
+    return;
+  }
+
   const result = await runAddressIndexJob({
-    addressSources: csvSources(options.addresses, 'Addresses', options.province),
-    locationSources: csvSources(options.locations, 'Locations', options.province),
+    addressSources,
+    locationSources: options.locations ? csvSources(options.locations, 'Locations', options.province) : undefined,
     province: options.province,
     vintage: options.version,
     outDir: options.outDir,
