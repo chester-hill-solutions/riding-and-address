@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { prepareOdaInsertRow, type OdaInsertRow } from './oda-import';
-import { normalizeNarRow, type NarCoordinates } from './nar-normalize';
+import { NAR_COORDINATE_SOURCES, normalizeNarRow, type NarCoordinates } from './nar-normalize';
 import { PROVINCE_NAME_TO_CODE } from './oda-normalize';
 
 /** Offline planning only. There is deliberately no D1 transport in this module. */
@@ -168,12 +168,12 @@ export function stageNarRecord(raw: Record<string, string>, coords?: { lat: numb
 
 /** Source staging must reject numeric prefixes such as "43invalid" rather than parseFloat them. */
 export function strictNarCoordinates(raw: Record<string, string>): NarCoordinates | undefined {
-  for (const prefix of ['BF_REPPOINT', 'BG', 'REPPOINT']) {
+  for (const { prefix, source } of NAR_COORDINATE_SOURCES) {
     const latitude = raw[`${prefix}_LATITUDE`]?.trim();
     const longitude = raw[`${prefix}_LONGITUDE`]?.trim();
     if (!latitude || !longitude) continue;
     const lat = Number(latitude), lon = Number(longitude);
-    if (Number.isFinite(lat) && Math.abs(lat) <= 90 && Number.isFinite(lon) && Math.abs(lon) <= 180) return { lat, lon };
+    if (Number.isFinite(lat) && Math.abs(lat) <= 90 && Number.isFinite(lon) && Math.abs(lon) <= 180) return { lat, lon, source };
   }
   return undefined;
 }

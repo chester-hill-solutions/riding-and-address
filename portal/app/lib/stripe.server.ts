@@ -26,7 +26,7 @@ export async function createUploadCheckoutSession(opts: {
   const stripe = getStripe();
   if (!stripe || !Number.isSafeInteger(opts.chargeCents) || opts.chargeCents < 50) throw new Error('Upload checkout is unavailable.');
   return stripe.checkout.sessions.create({
-    mode: 'payment', customer: opts.stripeCustomerId, payment_method_types: ['card'],
+    mode: 'payment', customer: opts.stripeCustomerId, allowed_payment_method_types: ['card'],
     client_reference_id: opts.id,
     metadata: { purpose: 'sheet_upload', uploadId: opts.id, customerId: opts.customerId },
     line_items: [{ quantity: 1, price_data: { currency: 'usd', unit_amount: opts.chargeCents,
